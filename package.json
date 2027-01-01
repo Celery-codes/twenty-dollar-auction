@@ -1,0 +1,7 @@
+{
+  "name": "twenty-dollar-auction",
+  "private": true,
+  "type": "module",
+  "scripts": { "deploy": "wrangler deploy", "test:local": "wrangler dev -c test/wrangler.jsonc" },
+  "devDependencies": { "wrangler": "^4.177.0" }
+}

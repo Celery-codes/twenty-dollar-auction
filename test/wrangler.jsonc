@@ -1,0 +1,13 @@
+{
+  "name": "twenty-dollar-auction",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-01",
+  "assets": { "directory": "../public", "run_worker_first": ["/api/*"], "binding": "ASSETS" },
+  "durable_objects": { "bindings": [
+    { "name": "ROOM", "class_name": "Room" },
+    { "name": "PICS", "class_name": "Pics" },
+    { "name": "LIMIT", "class_name": "Limit" }
+  ] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Pics", "Limit"] }],
+  "workers_dev": true
+}

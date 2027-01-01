@@ -18,22 +18,28 @@ let H=null; // full game, only on the device that runs it
 const now=()=>Date.now();
 function setT(ms){H.end=now()+ms;H.dur=ms;H.ts=(H.ts||0)+1}
 function newGame(cfg,players){
- const cat=cfg.cat>=0?cfg.cat:rnd(CATS.length),items=shuf(CATS[cat].items.map((_,i)=>i)).slice(0,cfg.lots);
- H={mode:cfg.mode,sec:cfg.sec,cat,order:items,mys:items.map(()=>cfg.mys&&Math.random()<.22),n:items.length,i:-1,ph:'spin',p:players.map(p=>({...p,m:START})),res:[],votes:{},online:cfg.online,code:cfg.code,ai:cfg.ai?1:0,gid:rid(),paused:0,ts:now()%1e6};
+ // skip categories and upgrades this device saw recently, so rounds stay fresh
+ const old=st('fresh')||{c:[],i:{}},P=players.length,pool=CATS.map((_,i)=>i).filter(i=>!old.c.slice(-16).includes(i));
+ const cat=cfg.cat>=0?cfg.cat:pool[rnd(pool.length)],lots=cfg.even?Math.max(1,Math.round(cfg.lots/P))*P:cfg.lots;
+ const all=CATS[cat].items.map((_,i)=>i),last=old.i[cat]||[],items=shuf([...shuf(all.filter(i=>!last.includes(i))),...last.filter(i=>i<all.length).reverse()].slice(0,lots));
+ old.c=[...old.c.filter(c=>c!=cat),cat];old.i[cat]=[...items,...last.filter(i=>!items.includes(i))].slice(0,Math.max(0,all.length-4));st('fresh',old);
+ H={cap:cfg.even?lots/P:0,mode:cfg.mode,sec:cfg.sec,cat,order:items,mys:items.map(()=>cfg.mys&&Math.random()<.22),n:items.length,i:-1,ph:'spin',p:players.map(p=>({...p,m:START})),res:[],votes:{},online:cfg.online,code:cfg.code,ai:cfg.ai?1:0,gid:rid(),paused:0,ts:now()%1e6};
  setT(4200);changed();
 }
-const alive=i=>H.p[i].m>0;
+const count=i=>H.res.filter(r=>r[1]==i).length,open2=i=>!H.cap||count(i)<H.cap,alive=i=>H.p[i].m>0&&open2(i);
+const fewest=()=>{const o=H.p.map((_,i)=>i).filter(open2),m=Math.min(...o.map(count)),f=o.filter(i=>count(i)==m);return f[rnd(f.length)]};
 function nextLot(){
  H.i++;
- if(H.i>=H.n||!H.p.some((_,i)=>alive(i)))return finish();
- Object.assign(H,{ph:'lot',bid:0,by:-1,log:[],out:[],seal:{},turn:-1,tie:0});
+ if(H.i>=H.n||(!H.cap&&!H.p.some((_,i)=>alive(i))))return finish();
+ Object.assign(H,{ph:'lot',bid:0,by:-1,log:[],out:[],seal:{},turn:-1,tie:0,free:0});
+ if(H.cap&&(H.p.filter((_,i)=>open2(i)).length<2||!H.p.some((_,i)=>alive(i)))){close();return changed()} // nobody left to bid against
  if(H.mode=='live')setT((H.sec+4)*1000);else{H.end=0;H.ts++}
  if(H.mode=='turn'){H.turn=(H.i-1+H.p.length)%H.p.length;advance()}
  changed();
 }
 function advance(){
  const N=H.p.length;
- for(let k=1;k<=N;k++){const j=(H.turn+k)%N;if(j!=H.by&&!H.out.includes(j)&&H.p[j].m>H.bid){H.turn=j;return}}
+ for(let k=1;k<=N;k++){const j=(H.turn+k)%N;if(j!=H.by&&!H.out.includes(j)&&open2(j)&&H.p[j].m>H.bid){H.turn=j;return}}
  H.turn=-1;close();
 }
 function close(){
@@ -42,6 +48,7 @@ function close(){
   const top=Math.max(0,...H.log.map(x=>x[1])),w=H.log.filter(x=>x[1]==top);
   if(top>0){H.by=w[rnd(w.length)][0];H.bid=top;H.tie=w.length>1?1:0}
  }
+ if(H.by<0&&H.cap){H.by=fewest();H.bid=0;H.free=1} // even mode: unwanted lots go to whoever has the fewest
  if(H.by>=0)H.p[H.by].m-=H.bid;
  H.res.push([H.order[H.i],H.by,H.bid,H.log]);H.ph='sold';setT(6500);
 }
@@ -49,7 +56,7 @@ function finish(){H.ph='final';H.end=0;H.ts++;changed()}
 function act(pi,a){ // pi = seat index
  if(!H||!a)return;const p=H.p[pi];
  if(a.t=='vote'&&H.ph=='final'){const v=a.v|0;if(!H.p[v]||(H.online&&v==pi))return;if(!H.online&&H.votes[0]===v)delete H.votes[0];else H.votes[H.online?pi:0]=v;return changed()}
- if(!p||H.ph!='lot'||a.l!==H.i||H.paused)return;
+ if(!p||H.ph!='lot'||a.l!==H.i||H.paused||!open2(pi))return;
  const v=a.v|0;
  if(a.t=='bid'&&H.mode!='seal'){
   if(v<=H.bid||v>p.m||H.by==pi||(H.mode=='turn'&&H.turn!=pi))return;
@@ -57,7 +64,7 @@ function act(pi,a){ // pi = seat index
   if(H.mode=='live')setT(Math.max(H.end-now(),H.sec*1000));else advance();
   changed();
  }else if(a.t=='pass'&&H.mode=='turn'&&H.turn==pi){H.out.push(pi);advance();changed()}
- else if(a.t=='seal'&&H.mode=='seal'&&!(pi in H.seal)&&v>=0&&v<=p.m){H.seal[pi]=v;if(H.p.every((q,i)=>q.m<1||i in H.seal))close();changed()}
+ else if(a.t=='seal'&&H.mode=='seal'&&!(pi in H.seal)&&v>=0&&v<=p.m){H.seal[pi]=v;if(H.p.every((_,i)=>!alive(i)||i in H.seal))close();changed()}
 }
 const hostDo={
  pause(){if(H.paused){if(H.end)setT(H.left);H.paused=0}else{H.left=Math.max(0,H.end-now());H.paused=1;H.ts++}changed()},
@@ -65,7 +72,7 @@ const hostDo={
  skip(){ // move on without whoever is holding things up
   if(H.ph!='lot'||H.paused)return;
   if(H.mode=='turn'&&H.turn>=0){H.out.push(H.turn);advance()}
-  else if(H.mode=='seal'){H.p.forEach((q,i)=>{if(q.m>0&&!(i in H.seal))H.seal[i]=0});close()}
+  else if(H.mode=='seal'){H.p.forEach((q,i)=>{if(alive(i)&&!(i in H.seal))H.seal[i]=0});close()}
   changed()}
 };
 setInterval(()=>{if(H&&H.end&&!H.paused&&now()>=H.end){if(H.ph=='lot'){close();changed()}else if(H.ph=='sold'||H.ph=='spin')nextLot()}},80);
@@ -73,7 +80,7 @@ setInterval(()=>{if(H&&H.end&&!H.paused&&now()>=H.end){if(H.ph=='lot'){close();c
 /* What everyone may see */
 function pub(){
  const hide=H.ph=='lot'&&H.mys[H.i];let res=H.res;
- const o={ph:H.ph,mode:H.mode,cat:H.cat,n:H.n,i:H.i,it:H.i<0||H.i>=H.n?-1:hide?-2:H.order[H.i],my:H.i>=0&&H.mys[H.i]?1:0,p:H.p.map(p=>[p.id,p.n,p.c,p.m]),bid:H.bid|0,by:H.by??-1,log:H.ph=='lot'?H.log:[],out:H.out||[],sl:Object.keys(H.seal||{}).map(Number),turn:H.turn??-1,tie:H.tie|0,res,left:H.end?Math.max(0,(H.paused?H.left:H.end-now())):0,dur:H.dur|0,ts:H.ts,pa:H.paused,vo:Object.entries(H.votes).map(([a,b])=>[+a,b]),gid:H.gid,sec:H.sec,ai:H.ai};
+ const o={ph:H.ph,mode:H.mode,cat:H.cat,n:H.n,i:H.i,it:H.i<0||H.i>=H.n?-1:hide?-2:H.order[H.i],my:H.i>=0&&H.mys[H.i]?1:0,p:H.p.map(p=>[p.id,p.n,p.c,p.m]),bid:H.bid|0,by:H.by??-1,log:H.ph=='lot'?H.log:[],out:H.out||[],sl:Object.keys(H.seal||{}).map(Number),turn:H.turn??-1,tie:H.tie|0,res,left:H.end?Math.max(0,(H.paused?H.left:H.end-now())):0,dur:H.dur|0,ts:H.ts,pa:H.paused,vo:Object.entries(H.votes).map(([a,b])=>[+a,b]),gid:H.gid,sec:H.sec,ai:H.ai,cap:H.cap|0,fr:H.free|0};
  for(let k=12;k>2&&new TextEncoder().encode(JSON.stringify(o)).length>3500;k-=2)o.res=o.res.map(r=>[r[0],r[1],r[2],r[3].slice(-k)]);
  return o;
 }
@@ -82,12 +89,12 @@ function clean(o){
  const I=x=>Number.isFinite(+x)?Math.trunc(+x):0,A=x=>Array.isArray(x)?x:[],pair=x=>A(x).slice(0,40).map(y=>[I(A(y)[0]),I(A(y)[1])]);
  const p=A(o.p).slice(0,MAXP).map(x=>[String(x[0]),String(x[1]).slice(0,14),Math.abs(I(x[2]))%6,I(x[3])]),ok=x=>x>=-1&&x<p.length,cat=Math.min(CATS.length-1,Math.max(0,I(o.cat))),IT=CATS[cat].items.length;
  const inp=l=>pair(l).filter(x=>x[0]>=0&&x[0]<p.length);
- return{ph:['spin','lot','sold','final'].includes(o.ph)?o.ph:'spin',mode:MODES[o.mode]?o.mode:'live',cat,n:I(o.n),i:I(o.i),it:Math.min(IT-1,Math.max(-2,I(o.it))),my:I(o.my),p,bid:I(o.bid),by:ok(I(o.by))?I(o.by):-1,log:inp(o.log),out:A(o.out).map(I),sl:A(o.sl).map(I),turn:ok(I(o.turn))?I(o.turn):-1,tie:I(o.tie),res:A(o.res).slice(0,12).filter(r=>A(r)[0]>=0&&r[0]<IT&&ok(I(r[1]))).map(r=>[I(r[0]),I(r[1]),I(r[2]),inp(r[3])]),left:I(o.left),dur:I(o.dur)||1,ts:I(o.ts),pa:I(o.pa),vo:inp(o.vo).filter(x=>p[x[1]]),gid:String(o.gid).slice(0,12),sec:I(o.sec),ai:I(o.ai)};
+ return{ph:['spin','lot','sold','final'].includes(o.ph)?o.ph:'spin',mode:MODES[o.mode]?o.mode:'live',cat,n:I(o.n),i:I(o.i),it:Math.min(IT-1,Math.max(-2,I(o.it))),my:I(o.my),p,bid:I(o.bid),by:ok(I(o.by))?I(o.by):-1,log:inp(o.log),out:A(o.out).map(I),sl:A(o.sl).map(I),turn:ok(I(o.turn))?I(o.turn):-1,tie:I(o.tie),res:A(o.res).slice(0,12).filter(r=>A(r)[0]>=0&&r[0]<IT&&ok(I(r[1]))).map(r=>[I(r[0]),I(r[1]),I(r[2]),inp(r[3])]),left:I(o.left),dur:I(o.dur)||1,ts:I(o.ts),pa:I(o.pa),vo:inp(o.vo).filter(x=>p[x[1]]),gid:String(o.gid).slice(0,12),sec:I(o.sec),ai:I(o.ai),cap:I(o.cap),fr:I(o.fr)};
 }
 
 /* ---------- this device ---------- */
 let V=null,dl=0,lastTs=-1,seen={};
-const ui={scr:'home',cfg:Object.assign({mode:'live',lots:8,sec:6,mys:true,cat:-1,play:true,ai:true},st('cfg')||{}),names:st('names')||['',''],me:st('name')||'',hand:false,sv:0,lot:-1,msg:'',quit:false,hero:[rnd(CATS.length-1),0]};
+const ui={scr:'home',cfg:Object.assign({mode:'live',lots:8,sec:6,mys:true,cat:-1,play:true,ai:true,even:true},st('cfg')||{}),names:st('names')||['',''],me:st('name')||'',hand:false,sv:0,lot:-1,msg:'',quit:false,hero:[rnd(CATS.length-1),0]};
 ui.hero[1]=shuf([...Array(10).keys()]).slice(0,7);
 const mine=i=>V&&(role=='shared'||(V.p[i]&&V.p[i][0]===myId));
 let role='';// shared | host | guest
@@ -170,7 +177,7 @@ function getPic(url){
  fetch(url).then(async r=>{if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||'failed');p.src=URL.createObjectURL(await r.blob());p.s='ok'}).catch(e=>{p.s='bad';p.why=e.message}).finally(()=>{if(['game','view','past'].includes(ui.scr))draw()});
  return p;
 }
-const picUrl=(o,i,old)=>`/api/pic/${encodeURIComponent(o.gid)}/${o.cat}/${its(o,i).sort((a,b)=>a-b).join('-')||'none'}${old?'?saved':''}`;
+const picUrl=(o,i,old)=>`/api/pic/${encodeURIComponent(o.gid)}/${o.cat}/${its(o,i).sort((a,b)=>a-b).join('-')||'none'}?c=${o.p[i][2]}${old?'&saved':''}`;
 const resetAt=()=>{const d=new Date();d.setUTCHours(24,0,0,0);return d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})};
 function creation(o,i,label,old){ // the finished thing: AI photo if this game uses them, drawing otherwise
  const drawn=()=>pic(o.cat,its(o,i),'scene',label);
@@ -190,7 +197,8 @@ const msg=()=>ui.msg?`<p class="err" role="alert">${esc(ui.msg)}</p>`:'';
 const settings=()=>{const c=ui.cfg;return`<div class="sheet stack"><div><span class="lb">Bidding</span>${seg('mode',Object.entries(MODES),c.mode)}<p class="sm" style="margin-top:6px">${{live:'Anyone can raise until the clock runs out. Each bid adds time.',turn:'Raise or pass, one player at a time. Pass and you are out for that lot.',seal:'Everyone picks a number in secret, then all are revealed. Ties are a coin flip.'}[c.mode]}</p></div>
 ${c.mode=='live'?`<div><span class="lb">Time after each bid</span>${seg('sec',[[4,'4 sec'],[6,'6 sec'],[10,'10 sec']],c.sec)}</div>`:''}
 <div><span class="lb">Pictures</span>${seg('ai',[[true,'Realistic AI'],[false,'Drawn live']],!!c.ai)}<p class="sm" style="margin-top:6px">${c.ai?'Nobody sees any creation until the end, when AI paints them all.':'Each win shows up on your drawing right away.'}</p></div>
-<div><span class="lb">Lots up for auction</span>${seg('lots',[[6,'6'],[8,'8'],[10,'10']],c.lots)}</div>
+<div><span class="lb">Lots up for auction</span>${seg('lots',[[6,'6'],[8,'8'],[10,'10'],[12,'12']],c.lots)}</div>
+<div><span class="lb">Same number of items each</span>${seg('even',[[true,'On'],[false,'Off']],c.even)}<p class="sm" style="margin-top:6px">${c.even?'Once you have your share you’re done bidding. Lots nobody bids on go free to whoever has the fewest. The lot count adjusts so it splits evenly.':'Win as many as you can afford, or none at all.'}</p></div>
 <div><span class="lb">Mystery lots</span>${seg('mys',[[true,'On'],[false,'Off']],c.mys)}<p class="sm" style="margin-top:6px">Some lots stay hidden until they are sold.</p></div>
 <div><label for="cat">Category</label><select id="cat"><option value="-1">Random</option>${CATS.map((k,i)=>`<option value="${i}" ${i===c.cat?'selected':''}>${k.n}</option>`).join('')}</select></div></div>`};
 const back='<button class="ghost" data-a="home">Back</button>';
@@ -209,18 +217,18 @@ game(){return lostAt&&role=='guest'?`<div class="spin"><h1 style="font-size:40px
 };
 const hosty=()=>role!='guest';
 function spinS(o){return`<div class="spin"><p style="font-size:20px;font-weight:800">Today’s category is</p><div class="big reel" id="reel" aria-live="polite">${CATS[o.cat].n}</div><p id="verb" style="font-size:20px;visibility:hidden">${CATS[o.cat].verb}.</p>${hosty()?'<button class="ghost" data-a="next">Skip ahead</button>':''}</div>`}
-function bidBtns(o,i){const m=o.p[i][3];return`<div class="bids" style="--c:${COL[o.p[i][2]]}">${[1,2,5].map(d=>{const v=o.bid+d;return`<button data-b="${i}" data-v="${v}" ${v>m||o.by==i||o.pa?'disabled':''} aria-label="${esc(o.p[i][1])} bids $${v}">$${v}</button>`}).join('')}</div>`}
-function pcard(o,i,ctl){const p=o.p[i],s=o.ph=='lot'?(o.by==i?'Highest bid':p[3]<1?'Broke':o.out.includes(i)?'Passed':o.turn==i?'Thinking…':o.mode=='seal'?(o.sl.includes(i)?'Locked in':'Choosing…'):''):'';
- return`<div class="pc ${o.by==i?'lead':''} ${o.ph=='lot'&&(p[3]<1||o.out.includes(i))?'out':''}" style="--c:${COL[p[2]]}"><div class="top">${pad(p[2],i+1)}<b>${esc(p[1])}</b><span class="cash">$${p[3]}</span></div>${o.ai?`<ul class="got">${its(o,i).map(k=>`<li>${CATS[o.cat].items[k][0]}</li>`).join('')||'<li>Nothing yet</li>'}</ul>`:pic(o.cat,its(o,i),'scene',esc(p[1])+"'s creation so far")}${ctl?bidBtns(o,i):`<span class="sm" style="min-height:20px">${s}</span>`}</div>`}
-function lotPic(o){if(o.ai){const p=getPic(`/api/item/${o.cat}/${o.it}`);if(p.s=='ok')return`<img class="photo" src="${p.src}" alt="">`}return thumb(o.cat,o.it)}
+function bidBtns(o,i){const m=o.p[i][3];return`<div class="bids" style="--c:${COL[o.p[i][2]]}">${[1,2,5].map(d=>{const v=o.bid+d;return`<button data-b="${i}" data-v="${v}" ${v>m||o.by==i||o.pa||full(o,i)?'disabled':''} aria-label="${esc(o.p[i][1])} bids $${v}">$${v}</button>`}).join('')}</div>`}
+function pcard(o,i,ctl){const p=o.p[i],s=o.ph=='lot'?(o.by==i?'Highest bid':full(o,i)?'All set':p[3]<1?'Broke':o.out.includes(i)?'Passed':o.turn==i?'Thinking…':o.mode=='seal'?(o.sl.includes(i)?'Locked in':'Choosing…'):''):'';
+ return`<div class="pc ${o.by==i?'lead':''} ${o.ph=='lot'&&(!inIt(o,i)||o.out.includes(i))?'out':''}" style="--c:${COL[p[2]]}"><div class="top">${pad(p[2],i+1)}<b>${esc(p[1])}</b>${o.cap?`<span class="sm" aria-label="items won">${won(o,i).length}/${o.cap}</span>`:''}<span class="cash">$${p[3]}</span></div>${o.ai?`<ul class="got">${its(o,i).map(k=>`<li>${CATS[o.cat].items[k][0]}</li>`).join('')||'<li>Nothing yet</li>'}</ul>`:pic(o.cat,its(o,i),'scene',esc(p[1])+"'s creation so far")}${ctl&&!full(o,i)?bidBtns(o,i):`<span class="sm" style="min-height:20px">${s}</span>`}</div>`}
+function lotPic(o){if(o.ai){const p=getPic(`/api/item/${o.cat}/${o.it}?v=2`);if(p.s=='ok')return`<img class="photo" src="${p.src}" alt="">`}return thumb(o.cat,o.it)}
 function lotS(o){
  const sold=o.ph=='sold',K=CATS[o.cat],I=o.it>=0?K.items[o.it]:null,w=o.by>=0?o.p[o.by]:null,r=sold?o.res[o.res.length-1]:null;
  const my=o.p.map((_,i)=>i).filter(mine),liveAll=o.mode=='live'&&!sold&&my.length>1;
  let ctl='';
  if(!sold){
-  if(o.mode=='live'&&my.length==1){const i=my[0];ctl=`<div class="ctl"><div class="row sp"><b>${o.by==i?'You’re winning':o.p[i][3]<1?'You’re out of money':'Your bid'}</b><span class="cash">$${o.p[i][3]} left</span></div>${bidBtns(o,i)}</div>`}
+  if(o.mode=='live'&&my.length==1){const i=my[0];ctl=`<div class="ctl"><div class="row sp"><b>${o.by==i?'You’re winning':full(o,i)?'You have your '+o.cap+' items':o.p[i][3]<1?'You’re out of money':'Your bid'}</b><span class="cash">$${o.p[i][3]} left</span></div>${bidBtns(o,i)}</div>`}
   if(o.mode=='turn'&&o.turn>=0){const t=o.turn;ctl=mine(t)?`<div class="ctl"><div class="row sp"><div class="row">${pad(o.p[t][2],t+1)}<b>${my.length>1?esc(o.p[t][1])+'’s turn':'Your turn'}</b></div><span class="cash">$${o.p[t][3]} left</span></div>${bidBtns(o,t)}<button class="ghost" data-a="pass" data-v="${t}" ${o.pa?'disabled':''}>Pass</button></div>`:`<div class="ctl"><b>Waiting for ${esc(o.p[t][1])}</b></div>`}
-  if(o.mode=='seal'){const q=my.find(i=>o.p[i][3]>0&&!o.sl.includes(i));
+  if(o.mode=='seal'){const q=my.find(i=>inIt(o,i)&&!o.sl.includes(i));
    if(q===undefined)ctl='<div class="ctl"><b>Waiting for the other bids</b></div>';
    else if(my.length>1&&!ui.hand)ctl=`<div class="ctl"><b>Pass the device to ${esc(o.p[q][1])}. Everyone else, look away.</b><button class="go" data-a="hand">I’m ${esc(o.p[q][1])}</button></div>`;
    else ctl=`<div class="ctl"><div class="row sp"><b>${my.length>1?esc(o.p[q][1])+', pick':'Pick'} your secret bid</b><span class="cash">$${o.p[q][3]} left</span></div><div class="nums">${[...Array(o.p[q][3]+1).keys()].map(v=>`<button data-a="num" data-v="${v}" aria-pressed="${v===ui.sv}">$${v}</button>`).join('')}</div><button class="go" data-a="seal" data-v="${q}" ${o.pa?'disabled':''}>${ui.sv?'Lock in $'+ui.sv:'Skip this lot'}</button></div>`}
@@ -229,19 +237,20 @@ function lotS(o){
  return`<div class="lot"><div class="head row sp"><div><b>Lot ${o.i+1} of ${o.n}</b><p class="sm">${K.verb}</p></div><div class="row" style="gap:6px"><button class="ghost" data-a="mute" aria-pressed="${mute}">${mute?'Unmute':'Mute'}</button>${hosty()?`<button class="ghost" data-a="pause">${o.pa?'Resume':'Pause'}</button>`:''}<button class="ghost" data-a="quit">${ui.quit?'Sure?':'Quit'}</button></div></div>
  <div class="stack"><div class="card">${I?lotPic(o):`<svg class="thumb" viewBox="0 0 100 90" aria-hidden="true">${R(14,26,72,54,'#b5793f',4)+R(14,26,72,12,'#8a5a37',4)+R(44,26,12,54,'#8a5a37')+T('?',50,72,40,'#ffc928')}</svg>`}
  <div class="stack" style="gap:8px"><h2>${I?I[0]:'Mystery lot'}</h2><p>${I?I[1]:'Could be amazing. Could be junk.'}</p>
- ${sold?(w?`<div class="big stamp">Sold, $${o.bid}</div><p>${esc(w[1])} gets it. It’s worth <b>$${I[2]}</b>${o.tie?', after winning a tie by coin flip':''}.</p>`:`<div class="big stamp">No sale</div><p>Nobody wanted it. It was worth <b>$${I[2]}</b>.</p>`):o.mode=='seal'?`<p><b>${o.sl.length} of ${o.p.filter(p=>p[3]>0).length}</b> bids locked in</p>`:`<div class="row"><span class="big price">$${o.bid}</span><b>${w?esc(w[1]):'No bids yet'}</b></div>`}</div>
+ ${sold?(w&&o.fr?`<div class="big stamp">Free</div><p>Goes to ${esc(w[1])} to keep things even. It’s worth <b>$${I[2]}</b>.</p>`:w?`<div class="big stamp">Sold, $${o.bid}</div><p>${esc(w[1])} gets it. It’s worth <b>$${I[2]}</b>${o.tie?', after winning a tie by coin flip':''}.</p>`:`<div class="big stamp">No sale</div><p>Nobody wanted it. It was worth <b>$${I[2]}</b>.</p>`):o.mode=='seal'?`<p><b>${o.sl.length} of ${o.p.filter((_,i)=>inIt(o,i)).length}</b> bids locked in</p>`:`<div class="row"><span class="big price">$${o.bid}</span><b>${w?esc(w[1]):'No bids yet'}</b></div>`}</div>
  ${o.dur&&(sold||o.mode=='live')?'<div class="bar" id="bar"><i></i></div>':''}</div>
  ${(sold?r[3]:o.log).length?`<div class="chips" aria-label="Bids so far">${(sold?r[3]:o.log).map(chip(o)).join('')}</div>`:''}${ctl}${sold&&hosty()?`<button class="go" data-a="next">${o.i+1>=o.n?'See the results':'Next lot'}</button>`:''}${waitBtn}</div>
  <div class="ps n${o.p.length} ${liveAll?'tap':''}">${o.p.map((_,i)=>pcard(o,i,liveAll)).join('')}</div></div>`}
 const chip=o=>([p,a])=>`<span class="chip ${a?'':'no'}" style="--c:${COL[o.p[p][2]]}">${esc(o.p[p][1])} $${a}</span>`;
+const full=(o,i)=>o.cap>0&&won(o,i).length>=o.cap,inIt=(o,i)=>o.p[i][3]>0&&!full(o,i);
 const rank=o=>o.p.map((_,i)=>i).sort((a,b)=>worth(o,b)-worth(o,a)||o.p[b][3]-o.p[a][3]);
 function finalS(o,old){
  const K=CATS[o.cat],k=rank(o),W=k[0],tie=k.length>1&&worth(o,k[1])==worth(o,W)&&o.p[k[1]][3]==o.p[W][3],buys=o.res.filter(r=>r[1]>=0),d=r=>K.items[r[0]][2]-r[2];
  const best=[...buys].sort((a,b)=>d(b)-d(a))[0],bad=[...buys].sort((a,b)=>d(a)-d(b))[0],me=o.p.findIndex((_,i)=>mine(i));
  const votes=i=>o.vo.filter(v=>v[1]==i).length,canV=i=>!old&&(role=='shared'||(me>=0&&me!=i)),myV=o.vo.find(v=>role=='shared'||v[0]==me)?.[1];
- return`<div class="stack"><div class="win"><h1>${tie?'It’s a tie':esc(o.p[W][1])+' wins'}</h1><p>${tie?'Same value, same cash left. Settle it with the crowd vote below.':`The best ${K.n.toLowerCase()} of the night, worth $${worth(o,W)}.`}</p>${best&&d(best)>0?`<p>Best bargain: ${esc(o.p[best[1]][1])} got ${K.items[best[0]][0]} for $${best[2]}, worth $${K.items[best[0]][2]}.</p>`:''}${bad&&d(bad)<0?`<p>Biggest overpay: ${esc(o.p[bad[1]][1])} paid $${bad[2]} for ${K.items[bad[0]][0]}, worth $${K.items[bad[0]][2]}.</p>`:''}</div>
- <div class="fin">${k.map(i=>{const p=o.p[i],w=won(o,i),v=votes(i);return`<section class="fc">${creation(o,i,esc(p[1])+"'s "+K.n.toLowerCase(),old)}<div class="row" style="flex-wrap:nowrap">${pad(p[2],i+1)}<h2>${esc(p[1])}</h2><span class="big" style="font-size:30px">$${worth(o,i)}</span></div><p class="sm">Spent $${START-p[3]}, $${p[3]} left over</p>${w.length?`<ul class="up">${w.map(r=>`<li><b>${K.items[r[0]][0]}</b><span>paid $${r[2]}</span><span>worth $${K.items[r[0]][2]}</span></li>`).join('')}</ul>`:'<p>Won nothing. Went home with the basic model.</p>'}${o.ai&&getPic(picUrl(o,i,old)).s=='ok'?`<a class="btn" download="${esc(p[1]).replace(/[^\w ]/g,'')||'player'} ${K.n}.jpg" href="${getPic(picUrl(o,i,old)).src}">Save picture</a>`:''}${canV(i)?`<button class="${myV===i?'ink':'ghost'}" data-a="vote" data-v="${i}" aria-pressed="${myV===i}">${role=='shared'?(myV===i?'Crowd favorite':'Crown as crowd favorite'):'Vote for this one'+(v?` (${v})`:'')}</button>`:v?`<p><b>${role=='shared'||(old&&o.vo.length==1)?'Crowd favorite':v+(v==1?' vote':' votes')}</b></p>`:''}</section>`}).join('')}</div>
- <section class="sheet"><h2 style="font-size:26px;margin-bottom:10px">Bidding history</h2><ol class="hist">${o.res.map((r,j)=>`<li><div><b>${j+1}. ${K.items[r[0]][0]}</b><p class="sm">${r[1]<0?'No sale':esc(o.p[r[1]][1])+' for $'+r[2]}, worth $${K.items[r[0]][2]}</p></div><div class="chips" style="align-items:center">${r[3].map(chip(o)).join('')||'<span class="sm">No bids</span>'}</div></li>`).join('')}</ol></section>
+ return`<div class="stack"><div class="win"><h1>${tie?'It’s a tie':esc(o.p[W][1])+' wins'}</h1><p>${tie?'Same value, same cash left. Settle it with the crowd vote below.':`The best ${K.n.toLowerCase()} of the night, worth $${worth(o,W)}.`}</p>${best&&d(best)>0?`<p>Best bargain: ${esc(o.p[best[1]][1])} got ${K.items[best[0]][0]} for ${best[2]?'$'+best[2]:'free'}, worth $${K.items[best[0]][2]}.</p>`:''}${bad&&d(bad)<0?`<p>Biggest overpay: ${esc(o.p[bad[1]][1])} paid $${bad[2]} for ${K.items[bad[0]][0]}, worth $${K.items[bad[0]][2]}.</p>`:''}</div>
+ <div class="fin">${k.map(i=>{const p=o.p[i],w=won(o,i),v=votes(i);return`<section class="fc">${creation(o,i,esc(p[1])+"'s "+K.n.toLowerCase(),old)}<div class="row" style="flex-wrap:nowrap">${pad(p[2],i+1)}<h2>${esc(p[1])}</h2><span class="big" style="font-size:30px">$${worth(o,i)}</span></div><p class="sm">Spent $${START-p[3]}, $${p[3]} left over</p>${w.length?`<ul class="up">${w.map(r=>`<li><b>${K.items[r[0]][0]}</b><span>${r[2]?'paid $'+r[2]:'free'}</span><span>worth $${K.items[r[0]][2]}</span></li>`).join('')}</ul>`:'<p>Won nothing. Went home with the basic model.</p>'}${o.ai&&getPic(picUrl(o,i,old)).s=='ok'?`<a class="btn" download="${esc(p[1]).replace(/[^\w ]/g,'')||'player'} ${K.n}.jpg" href="${getPic(picUrl(o,i,old)).src}">Save picture</a>`:''}${canV(i)?`<button class="${myV===i?'ink':'ghost'}" data-a="vote" data-v="${i}" aria-pressed="${myV===i}">${role=='shared'?(myV===i?'Crowd favorite':'Crown as crowd favorite'):'Vote for this one'+(v?` (${v})`:'')}</button>`:v?`<p><b>${role=='shared'||(old&&o.vo.length==1)?'Crowd favorite':v+(v==1?' vote':' votes')}</b></p>`:''}</section>`}).join('')}</div>
+ <section class="sheet"><h2 style="font-size:26px;margin-bottom:10px">Bidding history</h2><ol class="hist">${o.res.map((r,j)=>`<li><div><b>${j+1}. ${K.items[r[0]][0]}</b><p class="sm">${r[1]<0?'No sale':esc(o.p[r[1]][1])+(r[2]?' for $'+r[2]:', free')}, worth $${K.items[r[0]][2]}</p></div><div class="chips" style="align-items:center">${r[3].map(chip(o)).join('')||'<span class="sm">No bids</span>'}</div></li>`).join('')}</ol></section>
  <div class="row">${old?'<button class="ghost" data-a="past">Back to past games</button>':`${hosty()?'<button class="go" data-a="again">Play again, same players</button>':'<p>The host can start a rematch.</p>'}<button class="ghost" data-a="home">Home</button>`}</div></div>`}
 SCR.view=()=>finalS(ui.old,true);
 

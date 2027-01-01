@@ -14,15 +14,16 @@ export default {
       if (o && new URL(o).host !== u.host) return json({ error: 'wrong site' }, 403);
       return env.ROOM.getByName(p[1]).fetch(req);
     }
-    // /api/pic/<game>/<category>/<items>: a finished creation.  /api/item/<category>/<item>: one lot.
+    // /api/pic/<game>/<category>/<items>?c=<player color>: a finished creation.  /api/item/<category>/<item>: one lot.
     if (req.method !== 'GET') return json({ error: 'not found' }, 404);
     const ip = req.headers.get('cf-connecting-ip') || 'local';
     if (p[0] === 'pic' && /^[a-z0-9]{6,12}$/.test(p[1] || '')) {
       const c = +p[2], P = PROMPTS[c], its = (p[3] || '') === 'none' ? [] : (p[3] || '').split('-').map(Number);
-      if (!P || its.length > 10 || new Set(its).size !== its.length || its.some(i => !Number.isInteger(i) || !P.items[i])) return json({ error: 'not found' }, 404);
-      return env.PICS.getByName('g-' + p[1]).picture(`${c}:${[...its].sort((a, b) => a - b).join('-')}`, { c, its }, ip, u.searchParams.has('saved'));
+      if (!P || its.length > 12 || new Set(its).size !== its.length || its.some(i => !Number.isInteger(i) || !P.items[i])) return json({ error: 'not found' }, 404);
+      const color = Math.abs(+u.searchParams.get('c') | 0) % 6;
+      return env.PICS.getByName('g-' + p[1]).picture(`${c}:${[...its].sort((a, b) => a - b).join('-')}`, { c, its, color }, ip, u.searchParams.has('saved'));
     }
-    if (p[0] === 'item' && PROMPTS[+p[1]]?.items[+p[2]] && /^\d+$/.test(p[2])) return env.PICS.getByName(`i-${+p[1]}-${+p[2]}`).picture('item', { c: +p[1], item: +p[2] }, ip, false);
+    if (p[0] === 'item' && PROMPTS[+p[1]]?.items[+p[2]] && /^\d+$/.test(p[2])) return env.PICS.getByName(`i-${+p[1]}-${+p[2]}`).picture('item2', { c: +p[1], item: +p[2] }, ip, false);
     return json({ error: 'not found' }, 404);
   }
 };
@@ -63,7 +64,8 @@ export class Room extends DurableObject {
 export class Pics extends DurableObject {
   busy = new Map();
   async picture(key, job, ip, savedOnly) {
-    let b = await this.ctx.storage.get(key);
+    let b = await this.ctx.storage.get(job.its && !job.its.length ? key + 'c' + job.color : key);
+    if (job.its && !job.its.length) key += 'c' + job.color;
     if (!b) {
       if (savedOnly) return json({ error: 'gone' }, 404);
       try {
@@ -83,7 +85,7 @@ export class Pics extends DurableObject {
     if ('item' in job) r = await this.env.AI.run('@cf/black-forest-labs/flux-1-schnell', { prompt: itemPrompt(job.c, job.item), steps: 4 });
     else {
       const f = new FormData();
-      f.append('prompt', finalPrompt(job.c, job.its)); f.append('width', '1024'); f.append('height', '768');
+      f.append('prompt', finalPrompt(job.c, job.its, job.color)); f.append('width', '1152'); f.append('height', '864');
       const q = new Response(f);
       r = await this.env.AI.run('@cf/black-forest-labs/flux-2-klein-4b', { multipart: { body: q.body, contentType: q.headers.get('content-type') } });
     }

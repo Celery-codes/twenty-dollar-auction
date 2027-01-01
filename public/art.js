@@ -161,14 +161,20 @@ const CATS=[
  ['One gym sock','Not a clean one',3,20,y=>P(`M106 ${y+3}H230Q280 ${y+1} 300 ${y+14}Q302 ${y+22} 284 ${y+20}H106Z`,'#eef0ea')+R(114,y+3,6,17,'#e0253f')+R(126,y+3,6,17,'#2f6bff')+E(270,y+14,13,5,'#c9c7a0')],
  ['Crisp lettuce','Annoyingly healthy',0,12,y=>P(`M100 ${y+5}q8 -9 18 0q9 -9 18 0q9 -9 18 0q9 -9 18 0q9 -9 18 0q9 -9 18 0q9 -9 18 0q9 -9 18 0q9 -9 18 0q9 -9 18 0q9 -9 16 0Q300 ${y+14} 288 ${y+12}H112Q98 ${y+14} 100 ${y+5}Z`,'#5fcf4a')]]}
 ];
+// Upgrades from more.js are drawn with emoji: a row of badges on the original scenes, sprites around the new ones.
+const emo=(t,x,y,z)=>`<text x="${x}" y="${y}" font-size="${z}" text-anchor="middle" dominant-baseline="central">${t}</text>`;
+const SPOT=[[55,105],[345,105],[60,235],[340,235],[125,60],[275,60],[130,262],[270,262],[200,42],[200,272],[30,170],[370,170],[92,165],[308,165],[35,45],[365,45]];
+MORE.extra.forEach((a,c)=>{const N=CATS[c].items.length;a.forEach((x,k)=>{CATS[c].items[N+k]=[x[0],x[1],+x[2],9,C(26+k*49.7,26,22,'#fff','stroke="#2a1145" stroke-width="2"')+emo(x[3],26+k*49.7,27,27),x[3]]})});
+MORE.cats.forEach(m=>CATS.push({n:m.n,verb:m.verb,kind:m.kind,bg:R(0,0,400,300,m.bg[0])+E(200,290,290,95,m.bg[1]),base:emo(m.e,200,160,120),
+ items:m.items.map((x,k)=>[x[0],x[1],+x[2],9,emo(x[3],SPOT[k][0],SPOT[k][1],50),x[3]])}));
 // Full picture of a category with the given item indexes applied
 function pic(c,its,cls='scene',label=''){
- const K=CATS[c];let s=K.bg;
+ const K=CATS[c],all=its;let s=K.bg;if(K.stack)its=its.filter(i=>!K.items[i][5]);
  if(K.stack){
   let y=226,m=P('M106 228H294V238Q294 250 280 250H120Q106 250 106 238Z','#d99a55')+R(106,226,188,6,'#f6deb0',3),tot=its.reduce((a,i)=>a+K.items[i][3],0),k=Math.min(1,150/Math.max(tot,1));
   let inner=m;its.forEach(i=>{y-=K.items[i][3];inner+=K.items[i][4](y)});
   inner+=P(`M104 ${y+2}Q104 ${y-44} 200 ${y-44}T296 ${y+2}Z`,'#e3a55f')+P(`M240 ${y-40}Q296 ${y-32} 296 ${y+2}H262Q268 ${y-26} 240 ${y-40}Z`,'#c9853f')+rep([[150,-26],[180,-34],[212,-32],[244,-22],[196,-18]],([x,d])=>E(x,y+d,4,2.5,'#fff3d4'));
-  s+=k<1?G(`translate(${200-200*k} ${250-250*k}) scale(${k})`,inner):inner;
+  s+=k<1?G(`translate(${200-200*k} ${250-250*k}) scale(${k})`,inner):inner;s+=all.filter(i=>K.items[i][5]).map(i=>K.items[i][4]).join('');
  }else{
   const a=its.map(i=>[K.items[i][3],K.items[i][4]]);a.push([0,K.base]);
   s+=a.sort((x,y)=>x[0]-y[0]).map(x=>x[1]).join('');
@@ -176,5 +182,5 @@ function pic(c,its,cls='scene',label=''){
  return `<svg class="${cls}" viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${label}">${s}</svg>`;
 }
 // One item alone; fitThumbs() crops it after it is on the page
-function thumb(c,i){const t=CATS[c].items[i][4];return `<svg class="thumb" data-fit viewBox="0 0 400 300" aria-hidden="true"><g>${typeof t=='function'?t(150):t}</g></svg>`}
+function thumb(c,i){const e=CATS[c].items[i][5];if(e)return `<svg class="thumb" viewBox="0 0 120 104" aria-hidden="true">${emo(e,60,54,72)}</svg>`;const t=CATS[c].items[i][4];return `<svg class="thumb" data-fit viewBox="0 0 400 300" aria-hidden="true"><g>${typeof t=='function'?t(150):t}</g></svg>`}
 function fitThumbs(){document.querySelectorAll('svg[data-fit]').forEach(s=>{const b=s.firstElementChild.getBBox();s.setAttribute('viewBox',`${b.x-10} ${b.y-10} ${b.width+20} ${b.height+20}`);s.removeAttribute('data-fit')})}

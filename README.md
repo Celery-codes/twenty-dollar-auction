@@ -13,8 +13,9 @@ Run the last command again after any change.
 
 ## Where things are
 
-- `public/art.js`: categories, upgrades, prices and drawings
-- `src/prompts.js`: what the AI is told to paint. Same order as `art.js`, so change both together
+- `public/more.js`: the easiest place to add categories and upgrades. Add lines at the end of a list, since saved games remember upgrades by position
+- `public/art.js`: the ten original categories, with hand-drawn pictures
+- `src/prompts.js`: how the AI prompts are written, plus the wording for the ten original categories
 - `public/game.js`: rules and screens
 - `src/worker.js`: rooms, AI pictures, daily limits
 
